@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HackMD 互動課表（顯示姓名版）</title>
+  <style>
+    :root{--gap:8px;--cell-h:70px;--accent:#2563eb}
+    body{font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; padding:18px; background:#f7f7fb}
+    .container{max-width:1000px;margin:0 auto}
+    h1{font-size:18px;margin-bottom:8px}
+    .controls{display:flex;gap:8px;margin-bottom:12px;align-items:flex-start}
+    textarea{width:520px;height:200px;padding:8px;font-family:monospace;font-size:13px}
+    button{padding:8px 12px;border-radius:6px;border:1px solid rgba(0,0,0,0.08);background:var(--accent);color:#fff;cursor:pointer}
+    .grid-wrap{overflow:auto;background:#fff;padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(30,40,60,0.06)}
+    table{border-collapse:collapse;width:100%;min-width:640px}
+    th,td{border:1px solid #e6e9ef;text-align:center;padding:6px;height:var(--cell-h);position:relative;vertical-align:top}
+    th{background:#f1f5f9;font-weight:600}
+    .cell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;height:100%;width:100%;gap:4px;padding:6px;box-sizing:border-box}
+    .name{font-size:12px;padding:2px 6px;border-radius:6px;background:rgba(37,99,235,0.08);color:#0b3b86;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .more{font-size:11px;color:#666}
+    /* tooltip */
+    .tooltip{position:absolute;z-index:30;pointer-events:none;padding:8px 10px;background:#111;color:#fff;border-radius:6px;font-size:13px;transform:translate(-50%,-110%);white-space:nowrap;box-shadow:0 8px 20px rgba(0,0,0,0.2)}
+    .muted{opacity:0.7;font-size:13px}
+    .legend{margin-top:10px}
+    .hint{font-size:13px;color:#444}
+    @media (max-width:800px){textarea{width:100%} .controls{flex-direction:column} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>HackMD 互動課表（滑鼠移到格子顯示名單；格內也顯示姓名）</h1>
+    <div class="controls">
+      <div>
+        <div class="muted">後台輸入（JSON 格式）：<br><span class="hint">格式: [{"name":"Alice","slots":[{"day":"Mon","period":1},{"day":"Tue","period":2}]}... ]</span></div>
+        <textarea id="dataInput">[
+  {
+    "name": "小明",
+    "slots": [{"day":"Mon","period":1}, {"day":"Wed","period":3}, {"day":"Fri","period":2}]
+  },
+  {
+    "name": "小華",
+    "slots": [{"day":"Mon","period":1}, {"day":"Tue","period":2}, {"day":"Thu","period":4}]
+  },
+  {
+    "name": "小美",
+    "slots": [{"day":"Wed","period":3}, {"day":"Fri","period":2}]
+  }
+]</textarea>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button id="loadBtn">載入並渲染</button>
+        <button id="exampleBtn">載入範例資料</button>
+        <div class="muted">週: <select id="daysSelect"><option value="Mon,Tue,Wed,Thu,Fri">Mon-Fri</option><option value="Mon,Tue,Wed,Thu,Fri,Sat">Mon-Sat</option></select></div>
+        <div class="muted">節數: <select id="periodsSelect"><option value="1-8">1-8</option><option value="1-10">1-10</option></select></div>
+      </div>
+    </div>
+
+    <div class="grid-wrap">
+      <div id="timetableRoot"></div>
+    </div>
+    <div class="legend muted">提示：把 JSON 貼進去後點「載入並渲染」。可以把這個檔案直接貼到 HackMD 的 HTML 區塊或透過 iframe 嵌入（下方說明如何在 HackMD 實裝）。</div>
+  </div>
+
+  <script>
+    // --------------- helper & defaults ----------------
+    const defaultDays = ['Mon','Tue','Wed','Thu','Fri']
+    function range(a,b){ const out=[]; for(let i=a;i<=b;i++) out.push(i); return out }
+
+    function parseData(text){
+      try{
+        const arr = JSON.parse(text)
+        if(!Array.isArray(arr)) throw new Error('應為陣列')
+        return arr.map(p=>({name:String(p.name), slots: (p.slots||[]).map(s=>({day:String(s.day), period: Number(s.period)}))}))
+      }catch(e){ alert('JSON 解析失敗：'+e.message); return null }
+    }
+
+    // --------------- main render ----------------
+    function renderTimetable(data, days, periods, container){
+      // build map: key = `${day}-${period}` -> [names]
+      const map = {}
+      data.forEach(p=>{
+        p.slots.forEach(s=>{
+          const key = `${s.day}-${s.period}`
+          if(!map[key]) map[key] = []
+          map[key].push(p.name)
+        })
+      })
+
+      // create table
+      const tbl = document.createElement('table')
+      const thead = document.createElement('thead')
+      const headerRow = document.createElement('tr')
+      headerRow.appendChild(document.createElement('th')) // corner
+      days.forEach(d=>{ const th = document.createElement('th'); th.textContent = d; headerRow.appendChild(th) })
+      thead.appendChild(headerRow); tbl.appendChild(thead)
+
+      const tbody = document.createElement('tbody')
+      periods.forEach(p=>{
+        const tr = document.createElement('tr')
+        const th = document.createElement('th'); th.textContent = p + '節'; tr.appendChild(th)
+        days.forEach(d=>{
+          const td = document.createElement('td')
+          const div = document.createElement('div'); div.className='cell';
+          const key = `${d}-${p}`
+          const names = (map[key] || []).slice() // copy
+
+          // show names inside cell (up to 3)
+          const maxShow = 3
+          if(names.length===0){
+            const empty = document.createElement('div'); empty.className='more'; empty.textContent='—'
+            div.appendChild(empty)
+          } else {
+            names.slice(0,maxShow).forEach(n=>{
+              const nn = document.createElement('div'); nn.className='name'; nn.title = n; nn.textContent = n; div.appendChild(nn)
+            })
+            if(names.length>maxShow){
+              const m = document.createElement('div'); m.className='more'; m.textContent = `+${names.length-maxShow} more`;
+              div.appendChild(m)
+            }
+          }
+
+          td.appendChild(div)
+
+          // tooltip behavior (shows full list)
+          td.addEventListener('mousemove', (ev)=>{
+            removeTooltip(container)
+            const tip = document.createElement('div'); tip.className='tooltip'
+            if(names.length===0) tip.textContent = '沒有人上課'
+            else tip.innerHTML = names.map((n,idx)=>`${idx+1}. ${escapeHtml(n)}`).join('<br>')
+            container.appendChild(tip)
+            const wrapRect = container.getBoundingClientRect()
+            const left = ev.clientX - wrapRect.left
+            const top = ev.clientY - wrapRect.top
+            tip.style.left = left + 'px'
+            tip.style.top = top + 'px'
+          })
+          td.addEventListener('mouseleave', ()=> removeTooltip(container))
+
+          tr.appendChild(td)
+        })
+        tbody.appendChild(tr)
+      })
+      tbl.appendChild(tbody)
+
+      // replace container
+      container.innerHTML = ''
+      container.appendChild(tbl)
+    }
+
+    function removeTooltip(container){
+      const old = container.querySelector('.tooltip')
+      if(old) old.remove()
+    }
+
+    function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
+
+    // --------------- wire UI ----------------
+    const loadBtn = document.getElementById('loadBtn')
+    const exampleBtn = document.getElementById('exampleBtn')
+    const dataInput = document.getElementById('dataInput')
+    const timetableRoot = document.getElementById('timetableRoot')
+    const daysSelect = document.getElementById('daysSelect')
+    const periodsSelect = document.getElementById('periodsSelect')
+
+    loadBtn.addEventListener('click', ()=>{
+      const days = daysSelect.value.split(',')
+      const periodsRange = periodsSelect.value.split('-').map(Number)
+      const periods = range(periodsRange[0], periodsRange[1])
+      const parsed = parseData(dataInput.value)
+      if(!parsed) return
+      renderTimetable(parsed, days, periods, timetableRoot)
+    })
+
+    exampleBtn.addEventListener('click', ()=>{
+      dataInput.value = `[
+  {"name":"老師A","slots":[{"day":"Mon","period":1},{"day":"Tue","period":2}]},
+  {"name":"學生B","slots":[{"day":"Mon","period":1},{"day":"Wed","period":3}]},
+  {"name":"學生C","slots":[{"day":"Fri","period":2}]},
+  {"name":"學生D","slots":[{"day":"Mon","period":1},{"day":"Fri","period":2}]}
+]`
+    })
+
+    // auto initial render
+    window.addEventListener('load', ()=> loadBtn.click())
+  </script>
+</body>
+</html>
